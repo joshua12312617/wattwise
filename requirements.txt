@@ -1,0 +1,8 @@
+# Core dependencies (required)
+numpy>=2.0
+pandas>=2.2
+matplotlib>=3.8
+seaborn>=0.13
+
+# Optional — used automatically when installed:
+# scikit-learn>=1.4   (random forest / gradient boosting join the comparison)
