@@ -96,7 +96,7 @@ evaluation hours, one-step costs 472.6 MW and the recursive chain 483.4 MW —
 a **+2.3% compounding penalty**, the honest price of forecasting a full day
 ahead.
 
-## Features worth talking about in an interview
+## Features worth talking about
 
 - **No shuffled CV:** expanding walk-forward windows always validate in the
   future; the test split is the last 20% of the timeline.
