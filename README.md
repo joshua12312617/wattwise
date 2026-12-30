@@ -1,164 +1,113 @@
 # WattWise
 
-**A reproducible, end-to-end electricity demand forecasting study** — from a
-messy synthetic hourly series with known ground truth to walk-forward model
-comparison and a recursive day-ahead forecast.
-
-Built with **pandas · numpy · matplotlib · seaborn** (plus **scikit-learn**
-when installed). The ridge/OLS regressors and every metric are implemented
-from scratch with numpy, and the evaluation is time-series-honest:
-chronological splits, expanding walk-forward validation, and champion
-selection by *recursive* day-ahead performance — no shuffled cross-validation
-leaking the future into the past.
+How much accuracy do you lose when you forecast a full day of electricity demand before seeing the next reading? WattWise compares one-hour predictions with 24-hour forecasts that feed earlier predictions back into the model. It uses synthetic hourly demand and temperature data and produces a self-contained HTML report.
 
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-20%20passing-brightgreen)](tests/)
 
----
+## Run the study
 
-## The idea
+Use Python 3.10 or newer. From the repository root, create a virtual environment and activate it using the commands for your shell.
 
-Forecasting tutorials usually download a tidy series and fit a model. WattWise
-starts from a fully specified **data-generating process**
-([`wattwise/datagen.py`](wattwise/datagen.py)):
-
-```
-demand(t) = [ base_load(t) + cooling(t) + heating(t) ]
-            * weekly_multiplier * holiday_multiplier
-            * daily_profile(hour) * lognormal_noise
-```
-
-with an annual growth trend, seasonal sinusoids, a double-peak daily profile,
-nonlinear cooling/heating degree-hours, a holiday calendar, and a temperature
-covariate whose future values come from a "weather forecast" — exactly the
-setup a real day-ahead forecaster faces. Defects are injected on purpose:
-sensor outages (rows removed), NaN readings, duplicate timestamps, and
-data-entry spikes of 6–15× that the cleaner must find and repair.
-
-## Quick start
+**macOS or Linux**
 
 ```sh
-python -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt   # Windows
-# source .venv/bin/python -m pip install -r requirements.txt   # macOS/Linux
-
-.venv\Scripts\python -m wattwise pipeline --hours 17520
-# then open outputs/report.html in a browser
+python3 -m venv .venv
+source .venv/bin/activate
 ```
 
-Nine stages — `generate`, `profile`, `clean`, `eda`, `features`, `models`,
-`evaluate`, `report`, or `pipeline` for all of them. Every stage accepts
-`--data-dir`, `--outputs`, and `--seed`.
+**Windows PowerShell**
 
-## What the pipeline produces
-
-```text
-outputs/
-├── 01_profile.txt              raw-series audit (gaps, duplicates, ranges)
-├── 02_cleaning_report.txt      every repair decision, with counts
-├── 04_model_comparison.csv     walk-forward results incl. recursive RMSE
-├── 05_horizon_errors.csv       RMSE/MAE/MAPE per forecast horizon (1–24h)
-├── fig_01 … fig_11 .png        publication-style figures (matplotlib + seaborn)
-├── summary.txt                 headline numbers
-└── report.html                 the whole study in one shareable file
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
 ```
 
-## Real results (17,520 hourly rows = two years, seed 42)
+Install the full set of models and generate two years of hourly data.
 
-**Cleaning audit:** 3 duplicate timestamps removed · 77 missing hours restored
-on a regular grid · 102 values interpolated (linear in time, max 6h) ·
-15 spikes detected by a rolling median/MAD rule and replaced with the robust
-local level.
+```sh
+python -m pip install -e ".[full]"
+python -m wattwise pipeline --hours 17520 --seed 42
+```
 
-**Model comparison (walk-forward, expanding windows):**
+Open **`outputs/report.html`** for the study and 11 figures, or **`outputs/summary.txt`** for the headline metrics. For a quicker run with the NumPy models and baselines, use `python -m pip install -e .` in a fresh environment without scikit-learn.
+
+> **Using your own data?**
+>
+> `pipeline` starts by generating a new `data/raw_demand.csv`. To preserve an existing input file, use the individual stages below.
+
+## How forecasting works
+
+1. [Generate](wattwise/datagen.py) a series with demand peaks, seasonal cycles, holidays and temperature effects. Add sensor outages, duplicates and spikes.
+2. [Clean](wattwise/clean.py) the hourly grid. In the seed-42 example, the cleaner removes three duplicate timestamps, restores 77 missing hours, fills 102 missing demand readings and replaces 15 spikes.
+3. [Build features](wattwise/features.py) from the calendar, temperature, demand lags and rolling statistics. The longest lag uses 168 hours of history. The chronological split reserves the last 20% of usable rows for testing.
+4. [Compare models](wattwise/models.py) across four expanding training windows. Each fold scores one-step predictions across its validation window and a recursive forecast over its first 24 hours. The lowest recursive root mean squared error (RMSE) determines which fitted model goes to the holdout.
+5. [Evaluate](wattwise/evaluate.py) one-step forecasts across the holdout and run seven daily 24-hour forecasts during its final week. In a recursive run, predictions outside ±40% of the trailing week's mean for that clock hour fall back to that mean.
+
+## Results from the example run
+
+Lower RMSE is better. The table shows validation errors in megawatts with Python 3.12, NumPy 2.3.5 and scikit-learn 1.8.0. Different package versions can change the results.
 
 | Model | Recursive RMSE (MW) | One-step RMSE (MW) |
-|---|---|---|
-| ols (numpy) | **612.3** | 546.4 |
-| linear regression (sklearn) | 612.3 | 546.4 |
-| ridge (numpy) | 616.1 | 553.1 |
-| random forest (sklearn) | 632.2 | 635.6 |
-| gradient boosting (sklearn) | 655.5 | 595.2 |
-| seasonal naive (last week) | — | 974.7 |
-| persistence (yesterday hour) | — | 1291.0 |
+| --- | ---: | ---: |
+| Ordinary least squares (NumPy) | **612.3** | 546.4 |
+| Linear regression (scikit-learn) | **612.3** | 546.4 |
+| Ridge (NumPy) | 616.1 | 553.1 |
+| Random forest (scikit-learn) | 632.5 | 635.6 |
+| Gradient boosting (scikit-learn) | 655.5 | 595.2 |
+| Same hour last week | — | 974.7 |
+| Previous hour | — | 1,291.0 |
 
-The **champion is chosen by recursive day-ahead error**, not one-step accuracy:
-the simplest linear model wins because the process is linear in its features —
-and the naive baselines show how strong "same hour last week" already is.
+The two linear fits tie at the displayed precision. The run selected NumPy ordinary least squares. The two baselines only receive one-step scores. The label `persistence (yesterday hour)` in the output refers to a **one-hour lag** in the [implementation](wattwise/models.py).
 
-**Holdout (last 20% of the timeline, never used in training):** one-step RMSE
-497.7 MW · MAPE 4.63% · R² 0.948.
+### Compare the same hours
 
-**Day-ahead:** the recursive 24-hour forecast (which feeds its own predictions
-back as history) is evaluated over seven daily chains. On the same 168
-evaluation hours, one-step costs 472.6 MW and the recursive chain 483.4 MW —
-a **+2.3% compounding penalty**, the honest price of forecasting a full day
-ahead.
+Across all 3,471 holdout hours, one-step RMSE was **497.7 MW**. To compare one-step and day-ahead predictions, restrict both to the final 168 hours.
 
-## Features worth talking about
+| Metric for that week | RMSE (MW) |
+| --- | ---: |
+| One-step, pooled across 168 hours | 472.6 |
+| Recursive, pooled across 168 hours | 507.9 |
+| Recursive, mean of the 24 separate horizon RMSEs | 483.4 |
 
-- **No shuffled CV:** expanding walk-forward windows always validate in the
-  future; the test split is the last 20% of the timeline.
-- **Champion selection by recursive performance:** a model that is great one
-  step ahead can diverge when chained — the comparison measures both and picks
-  by the one that matters operationally.
-- **Recursive day-ahead forecast with a guardrail:** predictions outside a
-  ±40% band around the hour-aware trailing weekly level fall back to that
-  level, mirroring sanity limits in real dispatch systems.
-- **Error by horizon:** RMSE is reported per horizon (1–24h) rather than as a
-  single misleading headline number.
-- **Fourier features** for daily/weekly/yearly cycles plus lag and rolling
-  statistics, and a temperature covariate with nonlinear cooling/heating terms.
-- **From-scratch linear algebra:** ridge/OLS via the normal equations with
-  internal standardization (the raw feature scales span 5 orders of
-  magnitude), plus RMSE/MAE/MAPE/ACF implemented in numpy.
-- **Robust cleaning:** duplicate timestamps, gap interpolation with a time
-  limit, and a rolling median/MAD spike detector that outliers cannot distort.
-- **Reproducibility:** fixed seed, deterministic stages, every artifact saved.
+The summary prints the last value for day-ahead error. Averaging RMSEs gives a different answer from pooling squared errors before taking the square root. Each horizon has seven observations here, so the following calculation recovers the pooled recursive RMSE from the saved CSV.
 
-## Project structure
+```python
+import pandas as pd
 
-```text
-wattwise/
-├── config.py        paths, constants, holiday calendar, thresholds
-├── datagen.py       the fully specified data-generating process + defects
-├── clean.py         duplicate timestamps → grid repair → interpolation → spikes
-├── stats.py         MAE/RMSE/MAPE/R² and the autocorrelation function (numpy)
-├── features.py      Fourier harmonics, lags, rolling stats, chronological split
-├── models.py        numpy ridge/OLS + optional sklearn models + walk-forward CV
-├── evaluate.py      recursive day-ahead forecast, guardrail, horizon errors
-├── plots.py         the figure theme and all 11 charts
-├── report.py        self-contained HTML report with embedded figures
-└── cli.py           the nine pipeline commands
-tests/               20 tests: DGP, cleaning, features, models, pipeline
+errors = pd.read_csv("outputs/05_horizon_errors.csv")
+pooled_rmse = (errors["rmse"].pow(2).mean()) ** 0.5
+print(f"{pooled_rmse:.1f} MW")
 ```
 
-## Development
+In this run, the pooled recursive error was about **7.5% higher**. This is a synthetic example. The comparison assumes temperatures for the forecast hours are known. Cleaning also uses interpolation and centered windows across the full series. A real-time evaluation would need weather forecasts available at each start time and repairs based only on observations available then.
+
+## Use a compatible hourly CSV
+
+Place a copy in `data/raw_demand.csv` with the header below. Use chronological, consistently spaced timestamps, numeric megawatts and degrees Celsius. Include enough history for the weekly lag, validation windows and a full week of holdout forecasts.
+
+```csv
+timestamp,demand_mw,temperature_c
+2023-01-01 00:00:00,4335.2,20.71
+2023-01-01 01:00:00,3903.5,18.29
+```
+
+Review the [holiday calendar and thresholds](wattwise/config.py) for your location. Run the following stages from the repository root.
 
 ```sh
-.venv\Scripts\python -m unittest discover -s tests -v
+python -m wattwise profile
+python -m wattwise clean
+python -m wattwise eda
+python -m wattwise features
+python -m wattwise models
+python -m wattwise evaluate
+python -m wattwise report
 ```
 
-The suite covers the injected defects, autocorrelation of the daily cycle,
-chronological-split and fold invariants, ridge-beats-persistence, and a full
-end-to-end pipeline run asserting every artifact appears.
+Inspect `outputs/01_profile.txt` and `outputs/02_cleaning_report.txt` before fitting models. Results are in `outputs/04_model_comparison.csv` and `outputs/05_horizon_errors.csv`. To keep experiments separate, use the same `--data-dir` and `--outputs` paths for every stage of a run.
 
-## Using it on real data
+## Tests and license
 
-Drop any hourly CSV with columns `timestamp` (parseable datetime),
-`demand_mw`, and `temperature_c` into `data/raw_demand.csv` and run
-`wattwise clean` onward — every stage after generation works unchanged.
+Run `python -m unittest discover -s tests -v` for [tests](tests/) of data repair, lag construction, chronological splits, model comparison and the end-to-end report.
 
-## Limitations
-
-- The dataset is synthetic: results illustrate *methodology*, not any real
-  grid.
-- The recursive forecast is single-step-chained; production systems also use
-  direct multi-horizon models, ensemble forecasts, and external calendar data.
-- Effects are engineered into the DGP, which is exactly what lets the pipeline
-  be judged honestly — it must recover signals it knows exist.
-
-## License
-
-MIT — see [LICENSE](LICENSE).
+[MIT](LICENSE)
