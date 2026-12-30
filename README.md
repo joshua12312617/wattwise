@@ -44,6 +44,12 @@ Open **`outputs/report.html`** for the study and 11 figures, or **`outputs/summa
 4. [Compare models](wattwise/models.py) across four expanding training windows. Each fold scores one-step predictions across its validation window and a recursive forecast over its first 24 hours. The lowest recursive root mean squared error (RMSE) determines which fitted model goes to the holdout.
 5. [Evaluate](wattwise/evaluate.py) one-step forecasts across the holdout and run seven daily 24-hour forecasts during its final week. In a recursive run, predictions outside ±40% of the trailing week's mean for that clock hour fall back to that mean.
 
+![Hourly electricity demand over the last week with the final 24-hour recursive forecast overlaid in orange](docs/day-ahead.png)
+
+*The dashed line marks the start of the final forecast. The orange line follows the morning rise, then falls short of the evening peak. This chart shows one of the seven forecast days.*
+
+Look for `outputs/fig_07_forecast_zoom.png` after the run. To see whether a particular hour is difficult across all seven days, check the corresponding horizon in `outputs/05_horizon_errors.csv`. Horizon 1 is the first predicted hour of each daily run.
+
 ## Results from the example run
 
 Lower RMSE is better. The table shows validation errors in megawatts with Python 3.12, NumPy 2.3.5 and scikit-learn 1.8.0. Different package versions can change the results.
